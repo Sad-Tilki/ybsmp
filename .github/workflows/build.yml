@@ -1,0 +1,70 @@
+name: Build Plugin JAR
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ "**" ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Kaynak kodları çek
+        uses: actions/checkout@v4
+
+      - name: Java 21 kur
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Kaynak ZIP ve güncellenen dosyaları hazırla
+        run: |
+          mkdir -p work libs build_out
+          if [ -f YilbasiSMP-1.4.1-kaynak.zip ]; then
+            unzip -q YilbasiSMP-1.4.1-kaynak.zip -d work/
+          fi
+          SRC_ROOT=$(find work . -maxdepth 5 -type d -path "*/dev/yilbasi/smp" | head -n 1)
+          if [ -z "$SRC_ROOT" ]; then
+            echo "HATA: dev/yilbasi/smp klasörü bulunamadı!"
+            ls -la
+            ls -la work || true
+            exit 1
+          fi
+          echo "Kaynak klasörü bulundu: $SRC_ROOT"
+          for f in DisplayUtil.java HatManager.java ScarfManager.java; do
+            if [ -f "$f" ]; then
+              cp "$f" "$SRC_ROOT/$f"
+            elif [ -f "src/dev/yilbasi/smp/$f" ]; then
+              cp "src/dev/yilbasi/smp/$f" "$SRC_ROOT/$f"
+            fi
+          done
+          cp -r "$SRC_ROOT" build_src_root
+
+      - name: Paper API indir
+        run: |
+          VERSION="1.21.4"
+          BUILD=$(curl -sSL "https://api.papermc.io/v2/projects/paper/versions/${VERSION}" | python3 -c "import sys, json; d=json.load(sys.stdin); print(d['builds'][-1])")
+          JAR_NAME="paper-${VERSION}-${BUILD}.jar"
+          curl -fsSL -o libs/paper-api.jar "https://api.papermc.io/v2/projects/paper/versions/${VERSION}/builds/${BUILD}/downloads/${JAR_NAME}"
+          file libs/paper-api.jar
+
+      - name: Kaynakları derle ve JAR paketle
+        run: |
+          # work içinde plugin.yml ve config.yml nerdeyse bul
+          BASE_DIR=$(dirname "$(find work . -maxdepth 4 -name "plugin.yml" | head -n 1)")
+          JAVA_FILES=$(find work -name "*.java")
+          javac -cp libs/paper-api.jar -d build_out $JAVA_FILES
+          cp "$BASE_DIR/plugin.yml" "$BASE_DIR/config.yml" build_out/
+          if [ -f "$BASE_DIR/yilbasi-pack.zip" ]; then
+            cp "$BASE_DIR/yilbasi-pack.zip" build_out/
+          elif [ -f "yilbasi-pack.zip" ]; then
+            cp yilbasi-pack.zip build_out/
+          fi
+          jar cf YilbasiSMP-build.jar -C build_out .
+
+      - name: JAR dosyasını çıktı olarak yükle
+        uses: actions/upload-artifact@v4
+        with:
+          name: YilbasiSMP-jar
+          path: YilbasiSMP-build.jar
