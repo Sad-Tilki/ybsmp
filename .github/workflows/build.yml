@@ -12,11 +12,11 @@ jobs:
       - name: Kaynak kodları çek
         uses: actions/checkout@v4
 
-      - name: Java 21 kur
+      - name: Java 25 kur
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "21"
+          java-version: "25"
 
       - name: Kaynak ZIP ve güncellenen dosyaları hazırla
         run: |
@@ -39,19 +39,22 @@ jobs:
               cp "src/dev/yilbasi/smp/$f" "$SRC_ROOT/$f"
             fi
           done
-          cp -r "$SRC_ROOT" build_src_root
 
-      - name: Paper API indir
+      - name: Paper 26.3 API indir
         run: |
-          VERSION="1.21.4"
-          BUILD=$(curl -sSL "https://api.papermc.io/v2/projects/paper/versions/${VERSION}" | python3 -c "import sys, json; d=json.load(sys.stdin); print(d['builds'][-1])")
-          JAR_NAME="paper-${VERSION}-${BUILD}.jar"
-          curl -fsSL -o libs/paper-api.jar "https://api.papermc.io/v2/projects/paper/versions/${VERSION}/builds/${BUILD}/downloads/${JAR_NAME}"
-          file libs/paper-api.jar
+          REPO_BASE="https://repo.papermc.io/repository/maven-public/io/papermc/paper/paper-api"
+          VER=$(curl -fsSL "${REPO_BASE}/maven-metadata.xml" | python3 -c "import sys, xml.etree.ElementTree as ET; r=ET.fromstring(sys.stdin.read()); matches=[v.text for v in r.findall('./versioning/versions/version') if v.text and v.text.startswith('26.3')]; print(matches[-1] if matches else '')")
+          if [ -z "$VER" ]; then
+            echo "26.3 sürümü bulunamadı, metadata listeleniyor:"
+            curl -fsSL "${REPO_BASE}/maven-metadata.xml"
+            exit 1
+          fi
+          echo "Bulunan Paper API sürümü: $VER"
+          curl -fsSL -o libs/paper-api.jar "${REPO_BASE}/${VER}/paper-api-${VER}.jar"
+          ls -lh libs/paper-api.jar
 
       - name: Kaynakları derle ve JAR paketle
         run: |
-          # work içinde plugin.yml ve config.yml nerdeyse bul
           BASE_DIR=$(dirname "$(find work . -maxdepth 4 -name "plugin.yml" | head -n 1)")
           JAVA_FILES=$(find work -name "*.java")
           javac -cp libs/paper-api.jar -d build_out $JAVA_FILES
