@@ -1,46 +1,4 @@
-name: Build Plugin JAR
-
-on:
-  workflow_dispatch:
-  push:
-    branches: [ "**" ]
-
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Kaynak kodları çek
-        uses: actions/checkout@v4
-
-      - name: Java 25 kur
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "25"
-
-      - name: Kaynak ZIP ve güncellenen dosyaları hazırla
-        run: |
-          mkdir -p work libs build_out
-          if [ -f YilbasiSMP-1.4.1-kaynak.zip ]; then
-            unzip -q YilbasiSMP-1.4.1-kaynak.zip -d work/
-          fi
-          SRC_ROOT=$(find work . -maxdepth 5 -type d -path "*/dev/yilbasi/smp" | head -n 1)
-          if [ -z "$SRC_ROOT" ]; then
-            echo "HATA: dev/yilbasi/smp klasörü bulunamadı!"
-            ls -la
-            ls -la work || true
-            exit 1
-          fi
-          echo "Kaynak klasörü bulundu: $SRC_ROOT"
-          for f in DisplayUtil.java HatManager.java ScarfManager.java; do
-            if [ -f "$f" ]; then
-              cp "$f" "$SRC_ROOT/$f"
-            elif [ -f "src/dev/yilbasi/smp/$f" ]; then
-              cp "src/dev/yilbasi/smp/$f" "$SRC_ROOT/$f"
-            fi
-          done
-
-      - name: Paper 26.3 API indir
+- name: Paper 26.3 API ve bağımlılıklarını indir
         run: |
           REPO_BASE="https://repo.papermc.io/repository/maven-public/io/papermc/paper/paper-api"
           VER=$(curl -fsSL "${REPO_BASE}/maven-metadata.xml" | python3 -c "import sys, xml.etree.ElementTree as ET; r=ET.fromstring(sys.stdin.read()); matches=[v.text for v in r.findall('./versioning/versions/version') if v.text and v.text.startswith('26.3')]; print(matches[-1] if matches else '')")
@@ -50,14 +8,37 @@ jobs:
             exit 1
           fi
           echo "Bulunan Paper API sürümü: $VER"
-          curl -fsSL -o libs/paper-api.jar "${REPO_BASE}/${VER}/paper-api-${VER}.jar"
-          ls -lh libs/paper-api.jar
+          cat <<EOF > /tmp/pom.xml
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>dev.yilbasi</groupId>
+            <artifactId>dep-fetcher</artifactId>
+            <version>1.0</version>
+            <repositories>
+              <repository>
+                <id>papermc</id>
+                <url>https://repo.papermc.io/repository/maven-public/</url>
+              </repository>
+            </repositories>
+            <dependencies>
+              <dependency>
+                <groupId>io.papermc.paper</groupId>
+                <artifactId>paper-api</artifactId>
+                <version>${VER}</version>
+              </dependency>
+            </dependencies>
+          </project>
+          EOF
+          mvn -f /tmp/pom.xml dependency:copy-dependencies -DoutputDirectory="$(pwd)/libs" -Dmdep.stripVersion=false
+          ls -lh libs/
 
       - name: Kaynakları derle ve JAR paketle
         run: |
           BASE_DIR=$(dirname "$(find work . -maxdepth 4 -name "plugin.yml" | head -n 1)")
           JAVA_FILES=$(find work -name "*.java")
-          javac -cp libs/paper-api.jar -d build_out $JAVA_FILES
+          javac -cp "libs/*" -d build_out $JAVA_FILES
           cp "$BASE_DIR/plugin.yml" "$BASE_DIR/config.yml" build_out/
           if [ -f "$BASE_DIR/yilbasi-pack.zip" ]; then
             cp "$BASE_DIR/yilbasi-pack.zip" build_out/
@@ -65,9 +46,3 @@ jobs:
             cp yilbasi-pack.zip build_out/
           fi
           jar cf YilbasiSMP-build.jar -C build_out .
-
-      - name: JAR dosyasını çıktı olarak yükle
-        uses: actions/upload-artifact@v4
-        with:
-          name: YilbasiSMP-jar
-          path: YilbasiSMP-build.jar
